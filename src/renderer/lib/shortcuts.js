@@ -294,7 +294,8 @@ export const SHORTCUTS = [
     id: 'view.fullscreen',
     description: 'Toggle Full Screen',
     settingsLabel: 'Toggle full screen',
-    defaultAccelerator: 'F11',
+    // macOS keeps F11 for itself (#1640). Mirror of src/shared/shortcuts.js.
+    defaultAccelerator: { darwin: 'Cmd+Ctrl+F', other: 'F11' },
     context: 'both',
     category: 'Window',
     editable: true,

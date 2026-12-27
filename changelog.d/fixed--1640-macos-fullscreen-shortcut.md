@@ -1,0 +1,2 @@
+- Full screen has a working default shortcut on macOS, `Ctrl+Cmd+F` ([#1640](https://github.com/solardev-xyz/freedom-browser/issues/1640))
+  - F11 is unchanged on Windows and Linux
