@@ -8,6 +8,13 @@
  * body carries `browser-fullscreen` and the stylesheet hides the tab strip,
  * toolbar and bookmarks bar, so the active tab's webview takes the screen.
  *
+ * On macOS the chrome stays in view in full screen by default (Always Show
+ * Toolbar in Full Screen, in the View and hamburger menus). With that off, or
+ * the window's toolbars hidden, it hides as elsewhere, and pointing at the top
+ * edge brings the tab strip, toolbar and bookmarks bar back over the page
+ * until the pointer goes back to it. A page's own full screen (a video) always
+ * has the whole screen, with neither.
+ *
  * Nothing is closed or toggled to get there, only hidden: the bookmarks bar
  * keeps its own on/off setting and an open sidebar stays open underneath
  * (sidebar.js `setFullscreenConcealed`), so leaving full screen puts back
@@ -42,6 +49,15 @@ import { formatAccelerator, getEffectiveAccelerator } from './shortcuts.js';
 
 const BODY_CLASS = 'browser-fullscreen';
 const TOOLBARS_HIDDEN_CLASS = 'browser-toolbars-hidden';
+// On the body while the top edge can bring the chrome back in full screen, and
+// while it has.
+const TOP_REVEAL_CLASS = 'browser-top-reveal';
+const CHROME_REVEALED_CLASS = 'browser-chrome-revealed';
+// The chrome the top edge brings back; the cursor anywhere on it keeps it up.
+const REVEALED_CHROME = '.title-bar, .toolbar, .bookmarks, .agent-workspace-nav';
+// How often a revealed chrome checks whether it is still in use. Also the
+// moment of grace a pointer that slips off it gets.
+export const REVEAL_CHECK_MS = 150;
 // Height of the #edge-sensor strip (fullscreen.css).
 const TOP_EDGE_ROWS = 6;
 // How long the "press … to exit" hint stays up after entering, like Chrome's.
@@ -50,6 +66,8 @@ export const EXIT_HINT_MS = 4000;
 let active = false;
 let fullscreen = false;
 let toolbarsHidden = false;
+let pageFullscreen = false;
+let showToolbar = true;
 let hintTimer = null;
 let listening = false;
 let applyState = null;
@@ -96,6 +114,8 @@ export const edgeBarTitle = (tab) => {
 
 export const isBrowserFullscreen = () => fullscreen;
 export const isToolbarsHidden = () => toolbarsHidden;
+/** The Always Show Toolbar in Full Screen setting (macOS). */
+export const isToolbarShownInFullscreen = () => showToolbar;
 
 /**
  * Start listening for the window's full-screen reports. Call as early as the
@@ -104,9 +124,9 @@ export const isToolbarsHidden = () => toolbarsHidden;
 export function listenForFullscreenChanges(api = window.electronAPI) {
   if (listening || !api?.onFullscreenChanged) return;
   listening = true;
-  api.onFullscreenChanged((isFullScreen) => {
-    if (applyState) applyState(isFullScreen);
-    else pendingState = isFullScreen;
+  api.onFullscreenChanged((isFullScreen, isPageFullscreen) => {
+    if (applyState) applyState(isFullScreen, isPageFullscreen);
+    else pendingState = [isFullScreen, isPageFullscreen];
   });
   api.onToolbarsHiddenChanged?.((isToolbarsHiddenNow, isNativeDrag) => {
     nativeDrag = isNativeDrag === true;
@@ -123,13 +143,17 @@ export function listenForFullscreenChanges(api = window.electronAPI) {
  * @param {(listener: (tabs: Array<{title?: string, isActive: boolean}>) => void) => void}
  *   [deps.subscribeTabs] reports the window's tabs on every change, so the
  *   bar can carry the active tab's title
+ * @param {boolean} [deps.showToolbarInFullscreen] the setting as start-up read
+ *   it; later changes arrive on `settings:updated`
  */
 export function initBrowserFullscreen({
   setSidebarConcealed = () => {},
   closeMenus = () => {},
   platform = window.electronAPI?.platform,
   subscribeTabs = () => {},
+  showToolbarInFullscreen = true,
 } = {}) {
+  showToolbar = showToolbarInFullscreen !== false;
   const hint = document.getElementById('fullscreen-exit-hint');
   const api = window.electronAPI;
   const bar = document.getElementById('edge-bar');
@@ -146,6 +170,69 @@ export function initBrowserFullscreen({
   const sensor = document.getElementById('edge-sensor');
   sensor?.addEventListener?.('mouseenter', revealBar);
   sensor?.addEventListener?.('mousemove', revealBar);
+
+  // macOS full screen with the chrome hidden: the top edge brings the real
+  // chrome back over the page (fullscreen.css), not the thin bar.
+  const canRevealChrome = () =>
+    platform === 'darwin' && fullscreen && active && !pageFullscreen;
+  let revealTimer = null;
+  // Where the cursor is comes from main, as for the edge bar: the chrome may
+  // see no event as the pointer goes on to the page, and sees none while it is
+  // on the macOS menu bar, which drops down over the revealed chrome. That one
+  // is still inside the full-screen window, so it reads as on the chrome.
+  const cursorPosition = async () => {
+    try {
+      return (await api?.getCursorPosition?.()) || null;
+    } catch {
+      return null;
+    }
+  };
+  const isCursorOnChrome = async () => {
+    const cursor = await cursorPosition();
+    if (!cursor) return false;
+    const bottoms = [...document.querySelectorAll(REVEALED_CHROME)].map(
+      (el) => el.getBoundingClientRect().bottom
+    );
+    return cursor.y < Math.max(0, ...bottoms);
+  };
+  const focusedChromeControl = () => {
+    const focused = document.activeElement;
+    return focused?.closest?.(REVEALED_CHROME) ? focused : null;
+  };
+  // In use whatever the cursor does: an address is being typed, or a menu or a
+  // prompt hangs from it. The Agent's page hint is a notice that can stay up
+  // for a whole visit, so it does not count.
+  const isChromeHeld = () =>
+    Boolean(focusedChromeControl()?.matches?.('input')) ||
+    [...document.querySelectorAll('.chrome-popover:not(.agent-page-actions-hint)')].some((el) =>
+      el.checkVisibility()
+    );
+  const foldChrome = () => {
+    if (revealTimer === null) return;
+    clearInterval(revealTimer);
+    revealTimer = null;
+    document.body.classList.remove(CHROME_REVEALED_CLASS);
+    // The toolbar stays in view while it holds focus (fullscreen.css), and a
+    // clicked button keeps it.
+    focusedChromeControl()?.blur?.();
+  };
+  const revealChrome = async () => {
+    if (!canRevealChrome() || revealTimer !== null) return;
+    // The strip's word can be stale: Chromium re-sends the pointer's last place
+    // in the chrome to the strip that a fold just uncovered. The cursor decides.
+    const cursor = await cursorPosition();
+    if (!cursor || cursor.y >= TOP_EDGE_ROWS) return;
+    if (!canRevealChrome() || revealTimer !== null) return;
+    document.body.classList.add(CHROME_REVEALED_CLASS);
+    const timer = setInterval(async () => {
+      const onChrome = await isCursorOnChrome();
+      // It may have folded, or been revealed anew, while main answered.
+      if (revealTimer === timer && !onChrome && !isChromeHeld()) foldChrome();
+    }, REVEAL_CHECK_MS);
+    revealTimer = timer;
+  };
+  sensor?.addEventListener?.('mouseenter', revealChrome);
+  sensor?.addEventListener?.('mousemove', revealChrome);
   // A frameless Linux window (tabsInTitlebar) keeps its top rows, 0-4 as
   // measured under X11, as its resize border, over the sensor. The chrome
   // gets no pointer there, only the pointer leaving the document, with no
@@ -210,7 +297,15 @@ export function initBrowserFullscreen({
     });
   }
 
-  // The chrome is hidden while either state holds.
+  // The chrome is hidden while the window's toolbars are, and in full screen
+  // unless macOS keeps it there.
+  const syncConcealed = () => {
+    const keepsToolbar = platform === 'darwin' && showToolbar && !pageFullscreen;
+    conceal(toolbarsHidden || (fullscreen && !keepsToolbar));
+    document.body.classList.toggle(TOP_REVEAL_CLASS, canRevealChrome());
+    if (!canRevealChrome()) foldChrome();
+  };
+
   const conceal = (next) => {
     document.body.classList.toggle(TOOLBARS_HIDDEN_CLASS, toolbarsHidden && !fullscreen);
     if (next === active) return;
@@ -238,12 +333,16 @@ export function initBrowserFullscreen({
     }
   };
 
-  const apply = (isFullScreen) => {
+  const apply = (isFullScreen, isPageFullscreen = false) => {
     const next = isFullScreen === true;
-    if (next === fullscreen) return;
+    const entersOrLeaves = next !== fullscreen;
+    if (!entersOrLeaves && isPageFullscreen === pageFullscreen) return;
     fullscreen = next;
-    conceal(fullscreen || toolbarsHidden);
-    if (fullscreen) showHint(hint, exitHintText(platform));
+    pageFullscreen = isPageFullscreen === true;
+    syncConcealed();
+    if (!entersOrLeaves) return;
+    // With the toolbar in view the hint would only cover it.
+    if (fullscreen && active) showHint(hint, exitHintText(platform));
     else if (toolbarsHidden) hideHint(hint);
   };
 
@@ -253,8 +352,15 @@ export function initBrowserFullscreen({
     if (next === toolbarsHidden) return;
     toolbarsHidden = next;
     if (!toolbarsHidden) setRevealed(false);
-    conceal(fullscreen || toolbarsHidden);
+    syncConcealed();
   };
+
+  window.addEventListener?.('settings:updated', (event) => {
+    const next = event.detail?.showToolbarInFullscreen !== false;
+    if (next === showToolbar) return;
+    showToolbar = next;
+    syncConcealed();
+  });
 
   applyState = apply;
   applyToolbarsHidden = setToolbarsHidden;
@@ -262,7 +368,7 @@ export function initBrowserFullscreen({
   if (pendingState !== null) {
     const held = pendingState;
     pendingState = null;
-    apply(held);
+    apply(...held);
   }
   if (pendingToolbarsHidden !== null) {
     const held = pendingToolbarsHidden;

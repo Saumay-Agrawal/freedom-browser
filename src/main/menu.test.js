@@ -176,6 +176,7 @@ function loadMenuModule(platform, options = {}) {
   // browser-fullscreen.js keeps them.
   const toolbarsHiddenWindows = new Set();
   const toolbarsHiddenListeners = [];
+  const saveSettings = jest.fn();
 
   const setApplicationMenu = jest.fn();
   // Every window the test knows of, for BrowserWindow.fromId/fromWebContents.
@@ -258,6 +259,7 @@ function loadMenuModule(platform, options = {}) {
       }),
       [require.resolve('./settings-store')]: () => ({
         loadSettings: () => settings,
+        saveSettings,
         onSettingsChanged: (listener) => {
           settingsListeners.push(listener);
           return () => {};
@@ -277,6 +279,9 @@ function loadMenuModule(platform, options = {}) {
   const emitSettingsChanged = (merged, previous) => {
     settings.shortcutOverrides = merged.shortcutOverrides || {};
     if ('enableAi' in merged) settings.enableAi = merged.enableAi;
+    if ('showToolbarInFullscreen' in merged) {
+      settings.showToolbarInFullscreen = merged.showToolbarInFullscreen;
+    }
     for (const listener of settingsListeners) listener(merged, previous);
   };
 
@@ -296,6 +301,7 @@ function loadMenuModule(platform, options = {}) {
     checkForUpdates,
     createMainWindow,
     emitSettingsChanged,
+    saveSettings,
     restorePlatform,
     historyMock,
     emitHistoryChanged: () => historyListeners.forEach((listener) => listener()),
@@ -728,6 +734,25 @@ describe('menu', () => {
     expect(toolbarsItem(false).label).toBe('Hide Toolbars');
     expect(toolbarsItem(true).label).toBe('Show Toolbars');
     expect(toolbarsItem(true).type).toBeUndefined();
+  });
+
+  test('Always Show Toolbar in Full Screen: a macOS checkbox on the saved setting', () => {
+    const ctx = loadMenuModule('darwin');
+    const row = (platform) =>
+      findTopLabel(ctx.mod.buildApplicationMenuTemplate({ platform, updateMenuItems: [] }), 'View').submenu.find(
+        (entry) => entry.id === 'toolbar-in-fullscreen'
+      );
+    expect(row('win32')).toBeUndefined();
+    expect(row('linux')).toBeUndefined();
+    expect(row('darwin')).toMatchObject({ type: 'checkbox', checked: true });
+
+    row('darwin').click();
+    expect(ctx.saveSettings).toHaveBeenLastCalledWith({ showToolbarInFullscreen: false });
+
+    ctx.emitSettingsChanged({ showToolbarInFullscreen: false }, { showToolbarInFullscreen: true });
+    expect(row('darwin').checked).toBe(false);
+    row('darwin').click();
+    expect(ctx.saveSettings).toHaveBeenLastCalledWith({ showToolbarInFullscreen: true });
   });
 
   test('zoom aliases get hidden rows, so no action is duplicated in the View menu', () => {

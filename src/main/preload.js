@@ -34,7 +34,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   maximizeWindow: () => ipcRenderer.send('window:maximize'),
   toggleFullscreen: () => ipcRenderer.send('window:toggle-fullscreen'),
   onFullscreenChanged: (callback) => {
-    const handler = (_event, isFullScreen) => callback(isFullScreen === true);
+    const handler = (_event, isFullScreen, isPageFullscreen) =>
+      callback(isFullScreen === true, isPageFullscreen === true);
     ipcRenderer.on('window:fullscreen-changed', handler);
     return () => ipcRenderer.removeListener('window:fullscreen-changed', handler);
   },
@@ -47,6 +48,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   revealEdgeBar: () => ipcRenderer.send('window:reveal-edge-bar'),
   foldEdgeBar: () => ipcRenderer.send('window:reveal-edge-bar', false),
+  getCursorPosition: () => ipcRenderer.invoke('window:get-cursor-position'),
   dragEdgeBar: (phase) => ipcRenderer.send('window:edge-bar-drag', phase),
   onEdgeBarChanged: (callback) => {
     const handler = (_event, revealed) => callback(revealed === true);

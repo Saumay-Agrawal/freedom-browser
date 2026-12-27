@@ -79,6 +79,10 @@ const DEFAULT_SETTINGS = {
   startTorAtLaunch: false,
   autoUpdate: true,
   showBookmarkBar: false,
+  // macOS only: full screen keeps the tab strip, toolbar and bookmarks bar in
+  // view (View > Always Show Toolbar in Full Screen). Off, they hide and come
+  // back over the page while the pointer is at the top edge.
+  showToolbarInFullscreen: true,
   // When true, every download opens a native save dialog. Off by default:
   // files land in the OS Downloads folder without a prompt.
   askWhereToSave: false,
@@ -352,6 +356,7 @@ function saveSettings(newSettings) {
         if (!Object.prototype.hasOwnProperty.call(newSettings, key)) continue;
 
         if (key === 'enableAi' && typeof newSettings[key] !== 'boolean') continue;
+        if (key === 'showToolbarInFullscreen' && typeof newSettings[key] !== 'boolean') continue;
         if (key === 'blockThirdPartyCookies' && typeof newSettings[key] !== 'boolean') continue;
         if (key === 'aiInvitationDismissed' && !isAiInvitationDismissed(newSettings[key])) continue;
 

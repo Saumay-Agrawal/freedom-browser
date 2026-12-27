@@ -117,7 +117,8 @@ module.exports = {
   WINDOW_MAXIMIZE: 'window:maximize',
   WINDOW_TOGGLE_FULLSCREEN: 'window:toggle-fullscreen',
   // main → chrome: the window entered (true) or left (false) full screen;
-  // the chrome hides itself while it is (browser-fullscreen.js, #78).
+  // the chrome hides itself while it is (browser-fullscreen.js, #78). Second
+  // value: whether a page in it holds its own full screen.
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
   WINDOW_TOGGLE_TOOLBARS_HIDDEN: 'window:toggle-toolbars-hidden',
   // main → chrome: the window became toolbarsHidden (true) or got its chrome back
@@ -128,6 +129,8 @@ module.exports = {
   // main → chrome: show (true) or fold (false) the edge bar.
   WINDOW_EDGE_BAR_CHANGED: 'window:edge-bar-changed',
   // chrome → main: a drag on the edge bar, 'start' | 'move' | 'end'.
+  // chrome → main: where the cursor is in the window's content, or null.
+  WINDOW_GET_CURSOR_POSITION: 'window:get-cursor-position',
   WINDOW_EDGE_BAR_DRAG: 'window:edge-bar-drag',
   WINDOW_NEW: 'window:new',
   // Private windows (ephemeral, non-persisted partition per window)

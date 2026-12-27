@@ -888,8 +888,10 @@ window.addEventListener('DOMContentLoaded', async () => {
   // them by id.
   renderSubscreenHeaders();
 
+  let settings = null;
   try {
-    applySettingsToState(await electronAPI.getSettings());
+    settings = await electronAPI.getSettings();
+    applySettingsToState(settings);
   } catch {
     applySettingsToState(null);
   }
@@ -922,6 +924,7 @@ window.addEventListener('DOMContentLoaded', async () => {
     setSidebarConcealed: setFullscreenConcealed,
     closeMenus: closeAllOverlays,
     subscribeTabs: subscribeTabPresentation,
+    showToolbarInFullscreen: settings?.showToolbarInFullscreen,
   }); // Full screen hides the chrome (#78)
   initNavigation(); // Sets up event handler with tabs module
   initSitePermissionsUi(); // Permission prompt + address-bar indicator

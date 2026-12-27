@@ -19,7 +19,7 @@ const { getActiveProfile, listProfilesForActiveApp } = require('./profile-resolv
 const { openOrFocusProfile } = require('./profile-launcher');
 const IPC = require('../shared/ipc-channels');
 const { getEffectiveAccelerator, getAliasAccelerators } = require('../shared/shortcuts');
-const { loadSettings, onSettingsChanged } = require('./settings-store');
+const { loadSettings, onSettingsChanged, saveSettings } = require('./settings-store');
 const { getRecentHistory, onHistoryChanged } = require('./history');
 const { getCachedFavicon } = require('./favicons');
 const {
@@ -69,8 +69,16 @@ onSettingsChanged((merged, previous) => {
   const after = JSON.stringify(merged?.shortcutOverrides || {});
   if (before !== after || merged?.enableAi !== previous?.enableAi) {
     setupApplicationMenu();
+  } else if (merged?.showToolbarInFullscreen !== previous?.showToolbarInFullscreen) {
+    syncToolbarInFullscreenItem();
   }
 });
+
+// The checkmark is the saved setting, whichever menu or window changed it.
+function syncToolbarInFullscreenItem() {
+  const item = Menu.getApplicationMenu?.()?.getMenuItemById('toolbar-in-fullscreen');
+  if (item) item.checked = loadSettings()?.showToolbarInFullscreen !== false;
+}
 
 // Helper to get the best target window for tab operations
 // Only returns main browser windows we created (not DevTools or other system windows).
@@ -427,6 +435,7 @@ function buildViewSubmenu({
   isFullScreen: fullScreen,
   toolbarsHidden: hidden = false,
   showAppDevtools,
+  isMac = false,
 }) {
   const submenu = [
     {
@@ -528,6 +537,25 @@ function buildViewSubmenu({
         if (win) toggleToolbarsHidden(win);
       },
     },
+    // macOS only: elsewhere full screen always hides the toolbar.
+    ...(isMac
+      ? [
+          {
+            id: 'toolbar-in-fullscreen',
+            label: 'Always Show Toolbar in Full Screen',
+            type: 'checkbox',
+            checked: loadSettings()?.showToolbarInFullscreen !== false,
+            click: () => {
+              saveSettings({
+                showToolbarInFullscreen: loadSettings()?.showToolbarInFullscreen === false,
+              });
+              // macOS flips the checkmark on the click itself: put it back to
+              // what was saved, in case the save failed.
+              syncToolbarInFullscreenItem();
+            },
+          },
+        ]
+      : []),
     { type: 'separator' },
     {
       id: 'next-tab',
@@ -1000,6 +1028,7 @@ function buildSharedMenuEntries(ctx) {
         isFullScreen: fullScreen,
         toolbarsHidden: hidden,
         showAppDevtools: !isPackaged,
+        isMac,
       }),
     },
     { label: 'History', submenu: buildHistorySubmenu(isMac, historyData) },

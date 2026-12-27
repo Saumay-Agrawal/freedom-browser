@@ -68,9 +68,59 @@ describe('reporting full screen to the chrome', () => {
     win.emit('leave-full-screen');
 
     expect(win.webContents.send.mock.calls).toEqual([
-      ['window:fullscreen-changed', true],
-      ['window:fullscreen-changed', false],
+      ['window:fullscreen-changed', true, false],
+      ['window:fullscreen-changed', false, false],
     ]);
+  });
+
+  describe("a page's own full screen", () => {
+    const attach = (win) => {
+      const guest = new EventEmitter();
+      win.webContents.emit('did-attach-webview', {}, guest);
+      return guest;
+    };
+    const lastReport = (win) => win.webContents.send.mock.calls.at(-1);
+
+    test('is reported with the window state, before the window follows', () => {
+      const win = chromeWindow();
+      load().attachFullscreenChromeSync(win);
+      const guest = attach(win);
+
+      guest.emit('enter-html-full-screen');
+      expect(lastReport(win)).toEqual(['window:fullscreen-changed', false, true]);
+      win.isFullScreen = () => true;
+      win.emit('enter-full-screen');
+      expect(lastReport(win)).toEqual(['window:fullscreen-changed', true, true]);
+      guest.emit('leave-html-full-screen');
+      expect(lastReport(win)).toEqual(['window:fullscreen-changed', true, false]);
+    });
+
+    test('ends with a page that goes away while it holds one', () => {
+      const win = chromeWindow({ fullScreen: true });
+      load().attachFullscreenChromeSync(win);
+      const guest = attach(win);
+      guest.emit('enter-html-full-screen');
+      guest.emit('destroyed');
+      expect(lastReport(win)).toEqual(['window:fullscreen-changed', true, false]);
+    });
+
+    test('a page that never held one reports nothing as it goes', () => {
+      const win = chromeWindow();
+      load().attachFullscreenChromeSync(win);
+      attach(win).emit('destroyed');
+      expect(win.webContents.send).not.toHaveBeenCalled();
+    });
+
+    test('is per window', () => {
+      const a = chromeWindow();
+      const b = chromeWindow();
+      const mod = load();
+      mod.attachFullscreenChromeSync(a);
+      mod.attachFullscreenChromeSync(b);
+      attach(a).emit('enter-html-full-screen');
+      b.emit('enter-full-screen');
+      expect(lastReport(b)).toEqual(['window:fullscreen-changed', false, false]);
+    });
   });
 
   test('a reloaded chrome is told the current state', () => {
@@ -79,7 +129,7 @@ describe('reporting full screen to the chrome', () => {
     mod.attachFullscreenChromeSync(win);
 
     win.webContents.emit('did-finish-load');
-    expect(win.webContents.send).toHaveBeenCalledWith('window:fullscreen-changed', true);
+    expect(win.webContents.send).toHaveBeenCalledWith('window:fullscreen-changed', true, false);
   });
 
   test('a destroyed window is not written to', () => {
@@ -89,6 +139,22 @@ describe('reporting full screen to the chrome', () => {
     win.isDestroyed = () => true;
     win.emit('leave-full-screen');
     expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('cursorPositionIn', () => {
+  test('is relative to the window content, and null off it', () => {
+    const { cursorPositionIn } = load();
+    const win = chromeWindow();
+    mockCursor = { x: 100, y: 50 };
+    expect(cursorPositionIn(win)).toEqual({ x: 0, y: 0 });
+    mockCursor = { x: 899, y: 649 };
+    expect(cursorPositionIn(win)).toEqual({ x: 799, y: 599 });
+    mockCursor = { x: 900, y: 60 };
+    expect(cursorPositionIn(win)).toBeNull();
+    mockCursor = { x: 200, y: 49 };
+    expect(cursorPositionIn(win)).toBeNull();
+    expect(cursorPositionIn(null)).toBeNull();
   });
 });
 

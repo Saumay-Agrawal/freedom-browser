@@ -357,6 +357,20 @@
   font-size: 12px;
 }
 
+.menu-item[hidden] {
+  display: none;
+}
+
+/* A checkable hamburger row shows its ✓ at the right end, where its siblings
+   carry their shortcut, so every label keeps the same left edge. */
+.menu-item[aria-checked] .menu-item-check {
+  margin-left: 16px;
+}
+
+.menu-item[aria-checked='false'] .menu-item-check {
+  visibility: hidden;
+}
+
 .menu-flyout-empty,
 .menu-flyout-status {
   padding: 8px 12px;
