@@ -1,0 +1,3 @@
+- Tabs and address bar in full screen on macOS ([#2](https://github.com/Saumay-Agrawal/freedom-browser/issues/2))
+  - Shown by default, or hidden with Always Show Toolbar in Full Screen in the View menu or the browser menu
+  - When hidden, pointing at the top edge brings them back over the page

@@ -12,7 +12,7 @@ import { formatAccelerator, matchesShortcut } from './shortcuts.js';
 import { SUBMENU_CLOSE_DELAY_MS } from './submenu-hover.js';
 import { boundPopoverToViewport, POPOVER_VIEWPORT_MARGIN } from './popover-bounds.js';
 import { onWindowDeactivated } from './window-deactivation.js';
-import { isToolbarsHidden } from './browser-fullscreen.js';
+import { isToolbarsHidden, isToolbarShownInFullscreen } from './browser-fullscreen.js';
 
 const electronAPI = window.electronAPI;
 
@@ -30,6 +30,7 @@ let zoomInBtn = null;
 let zoomLevelDisplay = null;
 let fullscreenBtn = null;
 let hideToolbarsMenuBtn = null;
+let toolbarInFullscreenMenuBtn = null;
 let printBtn = null;
 let devtoolsBtn = null;
 let aboutBtn = null;
@@ -163,6 +164,12 @@ const syncHideToolbarsLabel = () => {
   if (label) label.textContent = isToolbarsHidden() ? 'Show Toolbars' : 'Hide Toolbars';
 };
 
+// The checkmark is the saved setting, which the View menu or another window
+// may have changed since the menu was last open.
+const syncToolbarInFullscreenCheck = () => {
+  toolbarInFullscreenMenuBtn?.setAttribute?.('aria-checked', String(isToolbarShownInFullscreen()));
+};
+
 export const setMenuOpen = (open) => {
   state.menuOpen = open;
   if (menuDropdown) {
@@ -178,6 +185,7 @@ export const setMenuOpen = (open) => {
     hideOverflowMenu();
     onMenuOpening?.();
     syncHideToolbarsLabel();
+    syncToolbarInFullscreenCheck();
     showMenuBackdrop();
     // Chrome's model: the menu never grows past the window — it scrolls inside
     // itself and the chrome stays put (#324).
@@ -316,6 +324,10 @@ export const initMenus = () => {
   zoomLevelDisplay = document.getElementById('zoom-level');
   fullscreenBtn = document.getElementById('fullscreen-btn');
   hideToolbarsMenuBtn = document.getElementById('hide-toolbars-menu-btn');
+  toolbarInFullscreenMenuBtn = document.getElementById('toolbar-in-fullscreen-menu-btn');
+  if (toolbarInFullscreenMenuBtn) {
+    toolbarInFullscreenMenuBtn.hidden = electronAPI?.platform !== 'darwin';
+  }
   printBtn = document.getElementById('print-btn');
   devtoolsBtn = document.getElementById('devtools-btn');
   aboutBtn = document.getElementById('about-btn');
@@ -485,6 +497,13 @@ export const initMenus = () => {
   hideToolbarsMenuBtn?.addEventListener('click', () => {
     setMenuOpen(false);
     electronAPI?.toggleToolbarsHidden?.();
+  });
+
+  // Always Show Toolbar in Full Screen (macOS). Only its own key is sent, so
+  // a setting changed elsewhere in the meantime is not written back.
+  toolbarInFullscreenMenuBtn?.addEventListener('click', () => {
+    setMenuOpen(false);
+    electronAPI?.saveSettings?.({ showToolbarInFullscreen: !isToolbarShownInFullscreen() });
   });
 
   // Print

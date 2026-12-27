@@ -1480,6 +1480,20 @@
             <span class="menu-item-label">Hide Toolbars</span>
             <span class="menu-item-shortcut" data-shortcut="CmdOrCtrl+Shift+D"></span>
           </button>
+          <!-- macOS only (menus.js shows it there): elsewhere full screen
+               always hides the toolbar -->
+          <button
+            id="toolbar-in-fullscreen-menu-btn"
+            class="menu-item"
+            type="button"
+            role="menuitemcheckbox"
+            aria-checked="true"
+            data-test="toolbar-in-fullscreen-menu-btn"
+            hidden
+          >
+            <span class="menu-item-label">Always Show Toolbar in Full Screen</span>
+            <span class="menu-item-check" aria-hidden="true">✓</span>
+          </button>
 
           <div class="menu-divider"></div>
 

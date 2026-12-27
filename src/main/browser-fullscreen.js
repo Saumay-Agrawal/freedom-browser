@@ -15,6 +15,12 @@
  * Fullscreen API request. It is re-sent whenever the chrome finishes loading,
  * so a reloaded chrome starts in the right state.
  *
+ * On macOS the chrome stays in full screen by default (Always Show Toolbar in
+ * Full Screen, `showToolbarInFullscreen`), but never over a page's own full
+ * screen, a video say. So each report also says whether a page in the window
+ * holds one. Chromium reports the page's before the window's, so the chrome
+ * knows by the time the window is full screen and shows nothing in between.
+ *
  * Escape is the page's, as in Chrome's and Firefox's F11 mode: only the
  * full-screen binding (F11), View → Exit Full Screen or macOS's green button
  * leave. Claiming Escape would take it from every web app that uses it (a
@@ -78,6 +84,9 @@ const BAR_WATCH_MS = 16;
 // win -> { cursor, x, y } where a drag by the bar started
 const drags = new Map();
 
+// win -> the guest pages in their own Fullscreen API full screen
+const fullscreenPages = new WeakMap();
+
 const isBeingDragged = (win) => drags.has(win);
 // Where macOS draws the traffic lights: in the tab strip normally, and
 // centred in the thinner edge bar.
@@ -108,7 +117,25 @@ function sendTo(win, channel, ...values) {
 
 function sendFullscreenState(win) {
   if (!win || win.isDestroyed()) return;
-  sendTo(win, IPC.WINDOW_FULLSCREEN_CHANGED, win.isFullScreen());
+  // The second value: whether a page holds its own full screen.
+  const pageFullscreen = Boolean(fullscreenPages.get(win)?.size);
+  sendTo(win, IPC.WINDOW_FULLSCREEN_CHANGED, win.isFullScreen(), pageFullscreen);
+}
+
+// Follow one guest page into and out of its own full screen. A page that goes
+// away while it holds one reports no leave, so its end counts as one.
+function trackPageFullscreen(win, guest) {
+  const setHeld = (held) => {
+    const pages = fullscreenPages.get(win) || new Set();
+    if (pages.has(guest) === held) return;
+    if (held) pages.add(guest);
+    else pages.delete(guest);
+    fullscreenPages.set(win, pages);
+    sendFullscreenState(win);
+  };
+  guest.on('enter-html-full-screen', () => setHeld(true));
+  guest.on('leave-html-full-screen', () => setHeld(false));
+  guest.on('destroyed', () => setHeld(false));
 }
 
 function sendToolbarsHiddenState(win) {
@@ -146,6 +173,16 @@ function cursorOverBar(win) {
     point.y >= bounds.y &&
     point.y < bounds.y + EDGE_BAR_HEIGHT
   );
+}
+
+/** Where the cursor is in a window's content, or null when it is not over it. */
+function cursorPositionIn(win) {
+  if (!win || win.isDestroyed()) return null;
+  const point = cursorPoint();
+  const bounds = win.getContentBounds();
+  const x = point.x - bounds.x;
+  const y = point.y - bounds.y;
+  return x >= 0 && x < bounds.width && y >= 0 && y < bounds.height ? { x, y } : null;
 }
 
 function cancelPendingLights(win) {
@@ -277,6 +314,7 @@ function attachFullscreenChromeSync(win) {
     revealedBars.delete(win);
     drags.delete(win);
   });
+  win.webContents?.on('did-attach-webview', (_event, guest) => trackPageFullscreen(win, guest));
   win.webContents?.on('did-finish-load', () => {
     // A fresh chrome starts with the bar folded, so main folds its own record
     // too. Otherwise a Wayland bar revealed before the reload stays revealed
@@ -298,5 +336,6 @@ module.exports = {
   revealEdgeBar,
   foldEdgeBarFromChrome,
   dragEdgeBar,
+  cursorPositionIn,
   isWaylandSession,
 };

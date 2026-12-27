@@ -72,6 +72,7 @@ const {
   revealEdgeBar,
   foldEdgeBarFromChrome,
   dragEdgeBar,
+  cursorPositionIn,
 } = require('./browser-fullscreen');
 const { awaitScrollEnd, getSwipeNavigationState } = require('./swipe-navigation');
 
@@ -917,6 +918,11 @@ function registerBaseIpcHandlers(callbacks = {}) {
     if (reveal === false) foldEdgeBarFromChrome(win);
     else revealEdgeBar(win);
   });
+
+  // For the chrome brought back in macOS full screen (browser-fullscreen.js).
+  ipcMain.handle(IPC.WINDOW_GET_CURSOR_POSITION, (event) =>
+    cursorPositionIn(event.sender.getOwnerBrowserWindow())
+  );
 
   ipcMain.on(IPC.WINDOW_EDGE_BAR_DRAG, (event, phase) => {
     if (!['start', 'move', 'end'].includes(phase)) return;

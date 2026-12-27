@@ -15,6 +15,10 @@
 // guest's own webContents, the same path an OS key press takes (see
 // tab-switch-shortcut.spec.js).
 //
+// macOS keeps the chrome in full screen unless Always Show Toolbar in Full
+// Screen is off, so these tests turn it off; what is only so on macOS (the
+// default, and the top edge bringing the chrome back) is at the end.
+//
 // Under xvfb there is no window manager, so the window is not actually
 // resized; Electron still enters full screen and fires the events the chrome
 // follows, and the assertions are on the chrome's layout inside the window.
@@ -27,6 +31,8 @@ const {
   answerPrompt,
   gotoPermissionFixture,
 } = require('./permission-fixtures');
+
+test.use({ seedSettings: { showToolbarInFullscreen: false } });
 
 const PAGE = `bzz://${SAMPLE_BZZ_HASH}/`;
 const PAGE_BODY =
@@ -139,7 +145,13 @@ async function enterViaToolbarButton(window) {
 }
 
 test.describe('with the bookmarks bar on and the sidebar open', () => {
-  test.use({ seedSettings: { showBookmarkBar: true, enableIdentityWallet: true } });
+  test.use({
+    seedSettings: {
+      showBookmarkBar: true,
+      enableIdentityWallet: true,
+      showToolbarInFullscreen: false,
+    },
+  });
 
   test('the toolbar button hides all of it and leaving restores it as it was', async ({
     window,
@@ -293,7 +305,7 @@ test.describe('with the bookmarks bar on and the sidebar open', () => {
 });
 
 test.describe('with the bookmarks bar off', () => {
-  test.use({ seedSettings: { showBookmarkBar: false } });
+  test.use({ seedSettings: { showBookmarkBar: false, showToolbarInFullscreen: false } });
 
   test('F11 enters and leaves, Escape in the chrome does not; the bar stays off', async ({
     window,
@@ -573,4 +585,206 @@ test("Escape closes the page's context menu and stays in full screen", async ({
   await expect(pageMenu).toBeHidden();
   expect(await windowFullScreen(electronApp)).toBe(true);
   await expect(window.locator(CHROME.toolbar)).toBeHidden();
+});
+
+test.describe('the toolbar in macOS full screen', () => {
+  test.skip(process.platform !== 'darwin', 'Only macOS can keep the toolbar in full screen');
+
+  const chromeVisible = async (window) => {
+    for (const selector of Object.values(CHROME)) {
+      await expect(window.locator(selector)).toBeVisible();
+    }
+  };
+  const chromeHidden = async (window) => {
+    for (const selector of Object.values(CHROME)) {
+      await expect(window.locator(selector)).toBeHidden();
+    }
+  };
+  const fillsWindow = async (window) => {
+    const box = await layout(window);
+    expect([box.top, box.left]).toEqual([0, 0]);
+    expect([box.width, box.height]).toEqual([box.innerWidth, box.innerHeight]);
+  };
+  // macOS drops the request, or starts and gives it up, while it is still
+  // closing the full-screen space of the test before, so ask again until the
+  // window has reported the change: the menu label follows that report.
+  const enter = async (window, electronApp) => {
+    await expect(async () => {
+      if (!(await windowFullScreen(electronApp))) await clickMenuItem(electronApp, 'fullscreen');
+      await expect.poll(() => menuLabel(electronApp), { timeout: 4_000 }).toBe('Exit Full Screen');
+    }).toPass({ timeout: 20_000 });
+    expect(await windowFullScreen(electronApp)).toBe(true);
+  };
+  const menuChecked = (electronApp) =>
+    electronApp.evaluate(
+      ({ Menu }) =>
+        Menu.getApplicationMenu()?.getMenuItemById('toolbar-in-fullscreen')?.checked ?? null
+    );
+  // Playwright's pointer is not the system cursor, which main reads: move both.
+  const pointAt = async (window, electronApp, y) => {
+    await electronApp.evaluate(({ BrowserWindow, screen }, top) => {
+      const bounds = BrowserWindow.getAllWindows()[0].getContentBounds();
+      screen.getCursorScreenPoint = () => ({ x: bounds.x + 400, y: bounds.y + top });
+    }, y);
+    await window.mouse.move(400, y, { steps: 4 });
+  };
+  // Onto the top edge from the page, as a pointer gets there.
+  const pointAtTopEdge = async (window, electronApp) => {
+    await pointAt(window, electronApp, 300);
+    await pointAt(window, electronApp, 3);
+  };
+  const pointAtPage = (window, electronApp) => pointAt(window, electronApp, 500);
+  // What a click at the middle of an element would land on.
+  const isOnTop = (window, selector) =>
+    window.locator(selector).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return el.contains(hit);
+    });
+  // Not awaited to its end in the page: only started.
+  const startPageFullscreen = (window) =>
+    window.evaluate(() =>
+      document
+        .querySelector('webview:not(.hidden)')
+        .executeJavaScript('document.getElementById("p").requestFullscreen(); null', true)
+    );
+
+  test.describe('by default', () => {
+    test.use({ seedSettings: { showBookmarkBar: true } });
+
+    test('stays in view, with no hint over it', async ({ window, electronApp, harness }) => {
+      await loadPage(window, harness);
+      await enter(window, electronApp);
+      await chromeVisible(window);
+      await expect(window.locator('[data-test="fullscreen-exit-hint"]')).toBeHidden();
+      expect((await layout(window)).top).toBeGreaterThan(0);
+      expect(await menuChecked(electronApp)).toBe(true);
+      await window.screenshot({ path: test.info().outputPath('toolbar-kept.png') });
+    });
+
+    test('either menu turns it off and on at once, and both agree', async ({
+      window,
+      electronApp,
+    }) => {
+      await enter(window, electronApp);
+      const row = window.locator('[data-test="toolbar-in-fullscreen-menu-btn"]');
+      await window.locator('#menu-button').click();
+      await expect(row).toHaveAttribute('aria-checked', 'true');
+      await window.screenshot({ path: test.info().outputPath('menu-row.png') });
+      await row.click();
+      await expect(window.locator('body')).toHaveClass(/browser-fullscreen/);
+      await expect.poll(() => menuChecked(electronApp)).toBe(false);
+
+      await clickMenuItem(electronApp, 'toolbar-in-fullscreen');
+      await chromeVisible(window);
+      await expect.poll(() => menuChecked(electronApp)).toBe(true);
+      await window.locator('#menu-button').click();
+      await expect(row).toHaveAttribute('aria-checked', 'true');
+    });
+
+    test("a page's own full screen hides it and gives it back", async ({
+      window,
+      electronApp,
+      harness,
+    }) => {
+      await loadPage(window, harness);
+      await enter(window, electronApp);
+      await startPageFullscreen(window);
+      await chromeHidden(window);
+      await pointAtTopEdge(window, electronApp);
+      await expect(window.locator('body')).not.toHaveClass(/browser-chrome-revealed/);
+      await pageEval(window, 'document.exitFullscreen(); null');
+      await chromeVisible(window);
+      expect(await windowFullScreen(electronApp)).toBe(true);
+    });
+
+    test('closing a tab that holds its own full screen gives it back', async ({
+      window,
+      electronApp,
+      harness,
+    }) => {
+      await loadPage(window, harness);
+      await clickMenuItem(electronApp, 'new-tab');
+      await expect(window.locator('[data-test="tab"]')).toHaveCount(2);
+      await window.locator('[data-test="tab"]').first().click();
+      await enter(window, electronApp);
+      await startPageFullscreen(window);
+      await chromeHidden(window);
+      await clickMenuItem(electronApp, 'close-tab');
+      await expect(window.locator(CHROME.toolbar)).toBeVisible();
+      await expect(window.locator(CHROME.tabBar)).toBeVisible();
+    });
+
+    test('Hide toolbars hides it for the window and leaves the setting', async ({
+      window,
+      electronApp,
+    }) => {
+      await enter(window, electronApp);
+      await clickMenuItem(electronApp, 'hide-toolbars');
+      await chromeHidden(window);
+      expect(await menuChecked(electronApp)).toBe(true);
+      await pointAtTopEdge(window, electronApp);
+      await chromeVisible(window);
+      await clickMenuItem(electronApp, 'hide-toolbars');
+      await pointAtPage(window, electronApp);
+      await chromeVisible(window);
+    });
+  });
+
+  test.describe('turned off', () => {
+    test.use({ seedSettings: { showBookmarkBar: true, showToolbarInFullscreen: false } });
+
+    test('the top edge brings it back over the page, until the pointer leaves', async ({
+      window,
+      electronApp,
+      harness,
+    }) => {
+      await loadPage(window, harness);
+      await enter(window, electronApp);
+      await chromeHidden(window);
+      await fillsWindow(window);
+
+      await pointAtTopEdge(window, electronApp);
+      await chromeVisible(window);
+      await fillsWindow(window);
+      for (const selector of ['[data-test="tab"]', '#reload-btn', CHROME.bookmarks]) {
+        expect(await isOnTop(window, selector), selector).toBe(true);
+      }
+      await window.screenshot({ path: test.info().outputPath('revealed.png') });
+
+      await pointAtPage(window, electronApp);
+      await chromeHidden(window);
+      await fillsWindow(window);
+    });
+
+    test('stays for a menu, which works, and for typing an address', async ({
+      window,
+      electronApp,
+      harness,
+    }) => {
+      await loadPage(window, harness);
+      await enter(window, electronApp);
+
+      await pointAtTopEdge(window, electronApp);
+      await window.locator('#menu-button').click();
+      await expect(window.locator('#menu-dropdown')).toBeVisible();
+      expect(await isOnTop(window, '#downloads-btn')).toBe(true);
+      await pointAtPage(window, electronApp);
+      await window.waitForTimeout(500);
+      await expect(window.locator(CHROME.toolbar)).toBeVisible();
+      await window.keyboard.press('Escape');
+      await chromeHidden(window);
+
+      await pointAtTopEdge(window, electronApp);
+      const input = window.locator('[data-test="address-input"]');
+      await input.click();
+      await pointAtPage(window, electronApp);
+      await window.waitForTimeout(500);
+      await expect(window.locator(CHROME.tabBar)).toBeVisible();
+      await input.fill('typed in full screen');
+      await expect(input).toHaveValue('typed in full screen');
+      await window.mouse.click(400, 500);
+      await chromeHidden(window);
+    });
+  });
 });

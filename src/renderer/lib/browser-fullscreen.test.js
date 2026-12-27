@@ -13,6 +13,7 @@ async function load({
   early = [],
   earlyToolbarsHidden = [],
   focused = null,
+  showToolbarInFullscreen,
 } = {}) {
   jest.resetModules();
   jest.useFakeTimers();
@@ -48,6 +49,12 @@ async function load({
   let onToolbarsHidden = null;
   let onBar = null;
   const keydown = [];
+  let onSettings = null;
+  const popover = { open: false, checkVisibility: () => popover.open };
+  const chromeStrip = { getBoundingClientRect: () => ({ bottom: 120 }) };
+  document.querySelectorAll = jest.fn((selector) =>
+    selector.startsWith('.chrome-popover') ? [popover] : [chromeStrip]
+  );
   const electronAPI = {
     onFullscreenChanged: jest.fn((cb) => {
       onChange = cb;
@@ -61,6 +68,7 @@ async function load({
     revealEdgeBar: jest.fn(),
     foldEdgeBar: jest.fn(),
     dragEdgeBar: jest.fn(),
+    getCursorPosition: jest.fn(async () => ({ x: 400, y: 3 })),
     maximizeWindow: jest.fn(),
     toggleToolbarsHidden: jest.fn(),
     toggleFullscreen: jest.fn(),
@@ -69,6 +77,7 @@ async function load({
     electronAPI,
     addEventListener: jest.fn((type, handler) => {
       if (type === 'keydown') keydown.push(handler);
+      if (type === 'settings:updated') onSettings = handler;
     }),
   };
   global.navigator = { platform: '', userAgent: '' };
@@ -78,7 +87,7 @@ async function load({
   const mod = await import('./browser-fullscreen.js');
   // index.js listens as soon as its script runs, before start-up's awaits.
   mod.listenForFullscreenChanges();
-  early.forEach((state) => onChange(state));
+  early.forEach((state) => onChange(...[state].flat()));
   earlyToolbarsHidden.forEach((state) => onToolbarsHidden(state));
   const setSidebarConcealed = jest.fn();
   const closeMenus = jest.fn();
@@ -86,7 +95,13 @@ async function load({
   const subscribeTabs = (listener) => {
     onTabs = listener;
   };
-  mod.initBrowserFullscreen({ setSidebarConcealed, closeMenus, platform, subscribeTabs });
+  mod.initBrowserFullscreen({
+    setSidebarConcealed,
+    closeMenus,
+    platform,
+    subscribeTabs,
+    showToolbarInFullscreen,
+  });
 
   const press = (init = {}) => {
     const event = {
@@ -121,7 +136,9 @@ async function load({
     closeMenus,
     addressInput,
     pageControl,
-    change: (state) => onChange(state),
+    change: (state, page) => onChange(state, page),
+    popover,
+    settings: (detail) => onSettings({ detail }),
     toolbarsHidden: (state, nativeDrag) => onToolbarsHidden(state, nativeDrag),
     press,
   };
@@ -169,7 +186,11 @@ describe('following the window into and out of full screen', () => {
   });
 
   test('the hint follows a remap and the platform format', async () => {
-    const t = await load({ platform: 'darwin', overrides: { 'view.fullscreen': 'Cmd+Ctrl+F' } });
+    const t = await load({
+      platform: 'darwin',
+      overrides: { 'view.fullscreen': 'Cmd+Ctrl+F' },
+      showToolbarInFullscreen: false,
+    });
     t.change(true);
     expect(t.hint.textContent).toBe('Press ⌃⌘F to exit full screen');
   });
@@ -457,3 +478,170 @@ describe('Hide toolbars', () => {
   });
 });
 
+
+// Always Show Toolbar in Full Screen: macOS keeps the chrome in full screen
+// unless it is turned off, and then the top edge brings it back over the page.
+describe('the toolbar in macOS full screen', () => {
+  const hidden = (t) => t.body.classList.contains('browser-fullscreen');
+  const canReveal = (t) => t.body.classList.contains('browser-top-reveal');
+  const revealed = (t) => t.body.classList.contains('browser-chrome-revealed');
+  const settle = (t) => jest.advanceTimersByTimeAsync(t.mod.REVEAL_CHECK_MS);
+  // The strip's event, and main's answer about the cursor it is checked against.
+  const pointAtEdge = async (t) => {
+    t.dragSensor.dispatch('mouseenter');
+    await jest.advanceTimersByTimeAsync(0);
+  };
+  // Main's answer: a point in the window, or null when the cursor is not over it.
+  const cursorAt = (t, y) =>
+    t.electronAPI.getCursorPosition.mockResolvedValue(y === null ? null : { x: 400, y });
+
+  test('stays by default, sidebar and all, with no hint over it', async () => {
+    const t = await load({ platform: 'darwin' });
+    t.change(true);
+    expect(t.mod.isBrowserFullscreen()).toBe(true);
+    expect(hidden(t)).toBe(false);
+    expect(canReveal(t)).toBe(false);
+    expect(t.setSidebarConcealed).not.toHaveBeenCalled();
+    expect(t.hint.hidden).toBe(true);
+  });
+
+  test('the setting changes nothing on other platforms', async () => {
+    const t = await load({ platform: 'win32', showToolbarInFullscreen: true });
+    t.change(true);
+    expect(hidden(t)).toBe(true);
+    await pointAtEdge(t);
+    expect(canReveal(t)).toBe(false);
+    expect(revealed(t)).toBe(false);
+  });
+
+  test('a changed setting applies at once, in full screen too', async () => {
+    const t = await load({ platform: 'darwin' });
+    t.change(true);
+    t.settings({ showToolbarInFullscreen: false });
+    expect(t.mod.isToolbarShownInFullscreen()).toBe(false);
+    expect(hidden(t)).toBe(true);
+    expect(canReveal(t)).toBe(true);
+    t.settings({ showToolbarInFullscreen: true });
+    expect(hidden(t)).toBe(false);
+    expect(canReveal(t)).toBe(false);
+  });
+
+  test("a page's own full screen has the whole screen, and gives it back", async () => {
+    const t = await load({ platform: 'darwin' });
+    t.change(true);
+    t.change(true, true);
+    expect(hidden(t)).toBe(true);
+    await pointAtEdge(t);
+    expect(revealed(t)).toBe(false);
+    t.change(true, false);
+    expect(hidden(t)).toBe(false);
+  });
+
+  test('a video entered from a window never shows the chrome on the way', async () => {
+    const t = await load({ platform: 'darwin' });
+    t.change(false, true);
+    expect(hidden(t)).toBe(false);
+    t.change(true, true);
+    expect(hidden(t)).toBe(true);
+  });
+
+  test('a page full screen reported before init is held with the window state', async () => {
+    const t = await load({ platform: 'darwin', early: [[true, true]] });
+    expect(hidden(t)).toBe(true);
+  });
+
+  test('Hide toolbars hides it for this window, and the top edge brings it back', async () => {
+    const t = await load({ platform: 'darwin' });
+    t.change(true);
+    t.toolbarsHidden(true);
+    expect(hidden(t)).toBe(true);
+    expect(t.mod.isToolbarShownInFullscreen()).toBe(true);
+    await pointAtEdge(t);
+    expect(revealed(t)).toBe(true);
+    expect(t.electronAPI.revealEdgeBar).not.toHaveBeenCalled();
+    t.toolbarsHidden(false);
+    expect(hidden(t)).toBe(false);
+    expect(revealed(t)).toBe(false);
+  });
+
+  describe('brought back at the top edge', () => {
+    const reveal = async (options) => {
+      const t = await load({ platform: 'darwin', showToolbarInFullscreen: false, ...options });
+      t.change(true);
+      await pointAtEdge(t);
+      expect(revealed(t)).toBe(true);
+      return t;
+    };
+
+    test('stays while the pointer is on it and folds once it is on the page', async () => {
+      const t = await reveal();
+      cursorAt(t, 119);
+      await settle(t);
+      expect(revealed(t)).toBe(true);
+      cursorAt(t, 120);
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+    });
+
+    test('folds when the cursor goes to another display, or main has no answer', async () => {
+      const t = await reveal();
+      cursorAt(t, null);
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+      cursorAt(t, 0);
+      await pointAtEdge(t);
+      expect(revealed(t)).toBe(true);
+      t.electronAPI.getCursorPosition.mockRejectedValue(new Error('gone'));
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+    });
+
+    test('a stale strip event, with the cursor back on the page, reveals nothing', async () => {
+      const t = await reveal();
+      cursorAt(t, 500);
+      await settle(t);
+      await pointAtEdge(t);
+      expect(revealed(t)).toBe(false);
+    });
+
+    test('stays while a menu or prompt is open', async () => {
+      const t = await reveal();
+      t.popover.open = true;
+      cursorAt(t, 120);
+      await settle(t);
+      expect(revealed(t)).toBe(true);
+      t.popover.open = false;
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+    });
+
+    test('stays while an address is typed', async () => {
+      const t = await reveal();
+      const input = { closest: () => ({}), matches: () => true, blur: jest.fn() };
+      document.activeElement = input;
+      cursorAt(t, 120);
+      await settle(t);
+      expect(revealed(t)).toBe(true);
+      document.activeElement = document.body;
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+    });
+
+    test('a clicked button does not hold it, and lets go of the keyboard', async () => {
+      const t = await reveal();
+      const button = { closest: () => ({}), matches: () => false, blur: jest.fn() };
+      document.activeElement = button;
+      cursorAt(t, 120);
+      await settle(t);
+      expect(revealed(t)).toBe(false);
+      expect(button.blur).toHaveBeenCalledTimes(1);
+    });
+
+    test('goes with full screen', async () => {
+      const t = await reveal();
+      t.change(false);
+      expect(revealed(t)).toBe(false);
+      expect(canReveal(t)).toBe(false);
+    });
+  });
+});

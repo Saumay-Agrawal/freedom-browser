@@ -366,6 +366,8 @@ test('downloads remain usable with the wallet open and an empty Agent-first page
 
 test('fullscreen conceals and restores Agent without stopping its run', async ({ electronApp, window }) => {
   await openConversation(electronApp, window);
+  // macOS keeps the chrome, Agent included, in full screen unless this is off.
+  await window.evaluate(() => window.electronAPI.saveSettings({ showToolbarInFullscreen: false }));
   const fullscreen = enabled => electronApp.evaluate(({ Menu, BrowserWindow }, enabled) => {
     const win = BrowserWindow.getAllWindows().find(win => !win.isDestroyed());
     if (win.isFullScreen() !== enabled) Menu.getApplicationMenu().getMenuItemById('fullscreen').click();
@@ -394,6 +396,38 @@ test('fullscreen conceals and restores Agent without stopping its run', async ({
     await expect(window.locator('#agent-run-status')).toContainText('Running');
     if (agentFirst) await expect(window.locator('body')).not.toHaveClass(/agent-workspace-sidebar-closed/);
   }
+});
+
+test('macOS full screen keeps the Agent-first layout, and the top edge brings back its bars', async ({ electronApp, window }, testInfo) => {
+  test.skip(process.platform !== 'darwin', 'Only macOS can keep the toolbar in full screen');
+  await openConversation(electronApp, window);
+  await window.locator('#agent-first-toggle').click();
+  await expect(window.locator('#agent-workspace-nav')).toBeVisible();
+  const isFullScreen = () => electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen());
+  await expect(async () => {
+    if (!(await isFullScreen())) await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setFullScreen(true));
+    await expect.poll(isFullScreen, { timeout: 4_000 }).toBe(true);
+  }).toPass({ timeout: 15_000 });
+  await expect(window.locator('#agent-sidebar')).toBeVisible();
+  await expect(window.locator('#agent-first-titlebar')).toBeVisible();
+
+  const pointAt = async y => {
+    await electronApp.evaluate(({ BrowserWindow, screen }, y) => {
+      const bounds = BrowserWindow.getAllWindows()[0].getContentBounds();
+      screen.getCursorScreenPoint = () => ({ x: bounds.x + 500, y: bounds.y + y });
+    }, y);
+    await window.mouse.move(500, y, { steps: 4 });
+  };
+  await window.evaluate(() => window.electronAPI.saveSettings({ showToolbarInFullscreen: false }));
+  await expect(window.locator('#agent-first-titlebar')).toBeHidden();
+  await pointAt(300);
+  await pointAt(3);
+  await expect(window.locator('#agent-first-titlebar')).toBeVisible();
+  await expect.poll(() => hit(window, '#agent-workspace-nav .address-input')).toBe(true);
+  await expect.poll(() => hit(window, '#agent-workspace-sidebar-toggle')).toBe(true);
+  await window.screenshot({ path: testInfo.outputPath('agent-first-revealed.png') });
+  await pointAt(500);
+  await expect(window.locator('#agent-first-titlebar')).toBeHidden();
 });
 
 test('ordinary tab menus exclude Claim and long Agent-first content scrolls within its column', async ({ electronApp, window }, testInfo) => {

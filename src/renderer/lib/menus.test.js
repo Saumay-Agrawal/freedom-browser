@@ -71,12 +71,13 @@ const loadMenusModule = async ({
   const zoomLevelDisplay = createElement();
   const fullscreenBtn = createElement();
   const hideToolbarsMenuBtn = createElement();
+  const toolbarInFullscreenMenuBtn = createElement();
   const hideToolbarsLabel = { textContent: 'Hide Toolbars' };
   hideToolbarsMenuBtn.querySelector = jest.fn((selector) =>
     selector === '.menu-item-label' ? hideToolbarsLabel : null
   );
   // What browser-fullscreen.js reports for this window; a test flips it.
-  const toolbarsState = { hidden: false };
+  const toolbarsState = { hidden: false, shownInFullscreen: true };
   const printBtn = createElement();
   const devtoolsBtn = createElement();
   const aboutBtn = createElement();
@@ -105,7 +106,9 @@ const loadMenusModule = async ({
   // the main process would.
   const zoomCallbacks = {};
   const electronAPI = {
+    platform,
     getPlatform: jest.fn().mockResolvedValue(platform),
+    saveSettings: jest.fn(),
     newWindow: jest.fn(),
     toggleFullscreen: jest.fn(),
     toggleToolbarsHidden: jest.fn(),
@@ -174,6 +177,7 @@ const loadMenusModule = async ({
         'zoom-level': zoomLevelDisplay,
         'fullscreen-btn': fullscreenBtn,
         'hide-toolbars-menu-btn': hideToolbarsMenuBtn,
+        'toolbar-in-fullscreen-menu-btn': toolbarInFullscreenMenuBtn,
         'print-btn': printBtn,
         'devtools-btn': devtoolsBtn,
         'about-btn': aboutBtn,
@@ -213,6 +217,7 @@ const loadMenusModule = async ({
   jest.doMock('./radicle-ui.js', () => radicleUiMocks);
   jest.doMock('./browser-fullscreen.js', () => ({
     isToolbarsHidden: jest.fn(() => toolbarsState.hidden),
+    isToolbarShownInFullscreen: jest.fn(() => toolbarsState.shownInFullscreen),
   }));
 
   const menus = await import('./menus.js');
@@ -240,6 +245,7 @@ const loadMenusModule = async ({
       zoomLevelDisplay,
       fullscreenBtn,
       hideToolbarsMenuBtn,
+      toolbarInFullscreenMenuBtn,
       hideToolbarsLabel,
       printBtn,
       devtoolsBtn,
@@ -492,6 +498,37 @@ describe('menus', () => {
     toolbarsState.hidden = false;
     menus.setMenuOpen(true);
     expect(elements.hideToolbarsLabel.textContent).toBe('Hide Toolbars');
+  });
+
+  test('Always Show Toolbar in Full Screen is a macOS row that shows and flips the setting', async () => {
+    const { menus, elements, mocks, toolbarsState } = await loadMenusModule({ platform: 'darwin' });
+    menus.initMenus();
+    await Promise.resolve();
+    const row = elements.toolbarInFullscreenMenuBtn;
+    row.setAttribute = jest.fn();
+    expect(row.hidden).toBe(false);
+
+    menus.setMenuOpen(true);
+    expect(row.setAttribute).toHaveBeenLastCalledWith('aria-checked', 'true');
+    row.handlers.click();
+    expect(mocks.electronAPI.saveSettings).toHaveBeenLastCalledWith({
+      showToolbarInFullscreen: false,
+    });
+
+    // Changed since from the View menu or another window.
+    toolbarsState.shownInFullscreen = false;
+    menus.setMenuOpen(true);
+    expect(row.setAttribute).toHaveBeenLastCalledWith('aria-checked', 'false');
+    row.handlers.click();
+    expect(mocks.electronAPI.saveSettings).toHaveBeenLastCalledWith({
+      showToolbarInFullscreen: true,
+    });
+  });
+
+  test('Always Show Toolbar in Full Screen is not offered off macOS', async () => {
+    const { menus, elements } = await loadMenusModule({ platform: 'linux' });
+    menus.initMenus();
+    expect(elements.toolbarInFullscreenMenuBtn.hidden).toBe(true);
   });
 
   test('zoom shortcuts share the hamburger buttons code path and keep the readout in sync', async () => {

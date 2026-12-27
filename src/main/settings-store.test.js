@@ -47,6 +47,7 @@ describe('settings-store', () => {
         startTorAtLaunch: false,
         autoUpdate: true,
         showBookmarkBar: false,
+        showToolbarInFullscreen: true,
         searchProvider: 'duckduckgo',
         customSearchProviders: [],
         sidebarOpen: false,
@@ -473,6 +474,24 @@ describe('settings-store', () => {
 
     expect(mod.saveSettings({ blockThirdPartyCookies: true })).toBe(true);
     expect(persisted().blockThirdPartyCookies).toBe(true);
+  });
+  test('the macOS full screen toolbar starts shown and store only a boolean', () => {
+    const { mod } = loadSettingsStore({ userDataDir });
+    const persisted = () =>
+      JSON.parse(fs.readFileSync(path.join(userDataDir, 'settings.json'), 'utf-8'));
+
+    expect(mod.loadSettings().showToolbarInFullscreen).toBe(true);
+
+    expect(mod.saveSettings({ showToolbarInFullscreen: false })).toBe(true);
+    expect(persisted().showToolbarInFullscreen).toBe(false);
+
+    for (const value of ['true', 1, null, {}]) {
+      expect(mod.saveSettings({ showToolbarInFullscreen: value, theme: 'light' })).toBe(true);
+      expect(persisted()).toMatchObject({ showToolbarInFullscreen: false, theme: 'light' });
+    }
+
+    expect(mod.saveSettings({ showToolbarInFullscreen: true })).toBe(true);
+    expect(persisted().showToolbarInFullscreen).toBe(true);
   });
 
   test('saveSettings rebuilds the adblock engine only when an adblock key changes', () => {
