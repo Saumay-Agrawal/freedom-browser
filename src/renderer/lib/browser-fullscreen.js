@@ -2,7 +2,7 @@
  * Browser full screen hides the chrome (#78).
  *
  * The main process reports the window's full-screen state on every change
- * (src/main/browser-fullscreen.js), whatever started it: F11, View → Enter
+ * (src/main/browser-fullscreen.js), whatever started it: the shortcut, View → Enter
  * Full Screen, the hamburger menu's full-screen button, macOS's green button,
  * a page's own Fullscreen API request. While the window is full screen the
  * body carries `browser-fullscreen` and the stylesheet hides the tab strip,

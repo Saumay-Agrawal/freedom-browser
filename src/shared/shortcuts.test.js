@@ -65,6 +65,24 @@ describe('shortcut registry', () => {
     expect(getDefaultAccelerator('history.showAll', 'linux')).toBe('Ctrl+H');
   });
 
+  // #1640: macOS takes F11 for itself, so full screen needs its own chord there.
+  test('full screen is Ctrl+Cmd+F on macOS and F11 elsewhere', () => {
+    expect(getDefaultAccelerator('view.fullscreen', 'darwin')).toBe('Cmd+Ctrl+F');
+    expect(getDefaultAccelerator('view.fullscreen', 'win32')).toBe('F11');
+    expect(getDefaultAccelerator('view.fullscreen', 'linux')).toBe('F11');
+
+    const idsFor = (event) =>
+      SHORTCUTS.filter((entry) =>
+        [getDefaultAccelerator(entry, 'darwin'), ...getAliasAccelerators(entry, 'darwin')].some(
+          (accelerator) => eventMatchesAccelerator(event, accelerator, 'darwin')
+        )
+      ).map((entry) => entry.id);
+    const f = { key: 'f', code: 'KeyF', metaKey: true };
+    expect(idsFor(keyEvent({ ...f, ctrlKey: true }))).toEqual(['view.fullscreen']);
+    expect(idsFor(keyEvent(f))).toEqual(['page.findInPage']);
+    expect(idsFor(keyEvent({ key: 'F11', code: 'F11' }))).toEqual([]);
+  });
+
   // #277: Settings > Shortcuts was the one section on the page whose row
   // labels were Title Case, because they are the registry's `description` —
   // the same strings the application menu shows, where Title Case is the
@@ -580,6 +598,14 @@ describe('override resolution', () => {
       expect(sanitizeOverrides({ 'view.focusAddressBar': 'Ctrl+=' }, 'linux')).toEqual({});
       expect(sanitizeOverrides({ 'view.focusAddressBar': 'Ctrl+-' }, 'linux')).toEqual({});
       expect(sanitizeOverrides({ 'view.focusAddressBar': 'Cmd+0' }, 'darwin')).toEqual({});
+    });
+
+    test('the macOS full-screen default leaves F11 and full-screen remaps alone (#1640)', () => {
+      const remaps = { 'view.fullscreen': 'Shift+Cmd+U', 'page.reload': 'F11' };
+      expect(sanitizeOverrides(remaps, 'darwin')).toEqual(remaps);
+      expect(sanitizeOverrides({ 'view.fullscreen': 'F11' }, 'darwin')).toEqual({
+        'view.fullscreen': 'F11',
+      });
     });
 
     test('drops an override sitting on another entry’s fixed alias', () => {

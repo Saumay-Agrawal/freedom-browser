@@ -1,7 +1,7 @@
 // Browser full screen hides the chrome (#78).
 //
-// F11, View → Enter Full Screen and the hamburger menu's full-screen button
-// used to make only the *window* full screen, with the tab strip, toolbar,
+// F11 (Ctrl+Cmd+F on macOS), View → Enter Full Screen and the hamburger
+// menu's full-screen button used to make only the *window* full screen, with the tab strip, toolbar,
 // bookmarks bar and sidebar still stacked over the page. Now the chrome steps
 // aside and the active tab's webview fills the window, and leaving full screen
 // (the same three) puts back exactly the chrome that was there. Escape does
@@ -9,8 +9,8 @@
 // modal's close, an editor's normal mode) and the chrome's own.
 //
 // Every entry point is driven for real: the toolbar button by a click, the
-// View-menu item through the live application menu, F11 through the chrome's
-// keydown fallback (synthetic CDP keys never reach native menu accelerators,
+// View-menu item through the live application menu, the shortcut through the
+// chrome's keydown fallback (synthetic CDP keys never reach native menu accelerators,
 // see zoom.spec.js), and Escape in the page through `sendInputEvent` on the
 // guest's own webContents, the same path an OS key press takes (see
 // tab-switch-shortcut.spec.js).
@@ -27,6 +27,11 @@ const {
   answerPrompt,
   gotoPermissionFixture,
 } = require('./permission-fixtures');
+
+// The default binding: macOS keeps F11 for itself (#1640).
+const isMac = process.platform === 'darwin';
+const FULLSCREEN_KEYS = isMac ? 'Control+Meta+F' : 'F11';
+const FULLSCREEN_LABEL = isMac ? '⌃⌘F' : 'F11';
 
 const PAGE = `bzz://${SAMPLE_BZZ_HASH}/`;
 const PAGE_BODY =
@@ -157,7 +162,7 @@ test.describe('with the bookmarks bar on and the sidebar open', () => {
     // Hidden, not closed: the sidebar is still open underneath.
     await expect(window.locator('#sidebar')).not.toHaveClass(/collapsed/);
     await expect(window.locator('[data-test="fullscreen-exit-hint"]')).toHaveText(
-      'Press F11 to exit full screen'
+      `Press ${FULLSCREEN_LABEL} to exit full screen`
     );
 
     await clickMenuItem(electronApp, 'fullscreen');
@@ -295,7 +300,7 @@ test.describe('with the bookmarks bar on and the sidebar open', () => {
 test.describe('with the bookmarks bar off', () => {
   test.use({ seedSettings: { showBookmarkBar: false } });
 
-  test('F11 enters and leaves, Escape in the chrome does not; the bar stays off', async ({
+  test('the shortcut enters and leaves, Escape in the chrome does not; the bar stays off', async ({
     window,
     electronApp,
     harness,
@@ -304,16 +309,16 @@ test.describe('with the bookmarks bar off', () => {
     await loadPage(window, harness);
     await expect(window.locator(CHROME.bookmarks)).toBeHidden();
     await window.locator('[data-test="address-input"]').click();
-    await window.keyboard.press('F11');
+    await window.keyboard.press(FULLSCREEN_KEYS);
     await expectChromeHidden(window, electronApp);
 
     // The address bar went away with the toolbar, so the chrome's own
-    // document now has the keyboard. Its Escape is not a way out (F11 is).
+    // document now has the keyboard. Its Escape is not a way out.
     await window.keyboard.press('Escape');
     expect(await windowFullScreen(electronApp)).toBe(true);
     await expect(window.locator(CHROME.toolbar)).toBeHidden();
 
-    await window.keyboard.press('F11');
+    await window.keyboard.press(FULLSCREEN_KEYS);
     await expectChromeShown(window, electronApp);
     await expect(window.locator(CHROME.bookmarks)).toBeHidden();
   });
@@ -441,7 +446,7 @@ test('Focus Address Bar and New Tab can be typed into in full screen', async ({
 });
 
 // Entering from the address bar must not leave the toolbar up because it
-// still holds focus (the F11 test below enters from there too).
+// still holds focus (the shortcut test above enters from there too).
 test('entering full screen from the address bar hides the toolbar', async ({
   window,
   electronApp,

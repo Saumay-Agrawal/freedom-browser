@@ -168,10 +168,16 @@ describe('following the window into and out of full screen', () => {
     expect(t.hint.hidden).toBe(true);
   });
 
-  test('the hint follows a remap and the platform format', async () => {
-    const t = await load({ platform: 'darwin', overrides: { 'view.fullscreen': 'Cmd+Ctrl+F' } });
+  test('the hint names the macOS default there (#1640)', async () => {
+    const t = await load({ platform: 'darwin' });
     t.change(true);
     expect(t.hint.textContent).toBe('Press ⌃⌘F to exit full screen');
+  });
+
+  test('the hint follows a remap and the platform format', async () => {
+    const t = await load({ platform: 'darwin', overrides: { 'view.fullscreen': 'Cmd+Shift+U' } });
+    t.change(true);
+    expect(t.hint.textContent).toBe('Press ⇧⌘U to exit full screen');
   });
 
   test('leaving takes the hint down at once', async () => {

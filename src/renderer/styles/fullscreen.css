@@ -152,7 +152,7 @@ body.browser-toolbars-hidden .edge-bar.native-drag {
   height: 14px;
 }
 
-/* "Press F11 to exit full screen", shown for a few seconds on entry. */
+/* "Press F11 to exit full screen" (⌃⌘F on macOS), shown for a few seconds on entry. */
 .fullscreen-exit-hint {
   position: fixed;
   top: 24px;

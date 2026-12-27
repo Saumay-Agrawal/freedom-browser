@@ -314,7 +314,9 @@ const SHORTCUTS = [
     id: 'view.fullscreen',
     description: 'Toggle Full Screen',
     settingsLabel: 'Toggle full screen',
-    defaultAccelerator: 'F11',
+    // macOS keeps F11 for itself (volume down, or Show Desktop), so it gets
+    // the platform's own full-screen chord instead (#1640).
+    defaultAccelerator: { darwin: 'Cmd+Ctrl+F', other: 'F11' },
     context: 'both',
     category: 'Window',
     editable: true,

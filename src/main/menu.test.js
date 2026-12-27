@@ -334,6 +334,18 @@ describe('menu', () => {
     expect(item.accelerator).toBe('CmdOrCtrl+K');
   });
 
+  test.each([
+    ['darwin', 'Cmd+Ctrl+F'],
+    ['linux', 'F11'],
+    ['win32', 'F11'],
+  ])('Enter Full Screen carries its default shortcut on %s (#1640)', (platform, accelerator) => {
+    const { capturedTemplate } = loadMenuModule(platform);
+    const item = findTopLabel(capturedTemplate, 'View').submenu.find(
+      (entry) => entry.id === 'fullscreen'
+    );
+    expect(item.accelerator).toBe(accelerator);
+  });
+
   test('turning AI on or off rebuilds the menu with Show Agent shown or gone', () => {
     const loaded = loadMenuModule('linux', { enableAi: false });
     const showAgent = () =>
